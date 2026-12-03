@@ -1,3 +1,10 @@
+b1c (1.0.0-78) unstable; urgency=low
+
+  * a bug in IOCTL CPU, DELAYMS procedure fixed
+  * STM8S208S6T6 MCU support added
+
+ -- Nikolay Pletnev <b1justomore@gmail.com>  Thu, 03 Dec 2026 18:42:19 +0300
+
 b1c (1.0.0-77) unstable; urgency=low
 
   * documentation updated

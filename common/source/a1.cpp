@@ -2767,9 +2767,9 @@ A1_T_ERROR Sections::ReadUntil(std::vector<Token>::const_iterator &start, const 
 					}
 
 					addr += ssize;
-					auto abytes = res - addr % res;
+					auto abytes = (res - addr % res) % res;
 
-					if(abytes != res)
+					if(abytes != 0)
 					{
 						std::vector<Token> align
 						{

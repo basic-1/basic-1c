@@ -2,8 +2,18 @@
 ; A - delay time in milliseconds
 INI,__LIB_CPU_OPT
 
-:__LIB_CPU_3_CALL
 ASM
+; align function start for the 1ms loop instructions (decw x + jrne) to be read
+; in a single read operation (max. execution speed not depending on code location)
+; the allignment is necessary when 1 wait state option is turned on only (24MHz)
+.IF SUBSTR(__MCU_NAME,0,6) == STM8S2
+.ALIGN 4
+NOP
+NOP
+NOP
+.ENDIF
+
+:__LIB_CPU_3_CALL
 TNZ A
 JREQ ::__LBL_EXIT
 
@@ -12,7 +22,7 @@ JREQ ::__LBL_EXIT
 BTJF (__LIB_CPU_OPT), 1, ::__LBL_16_OR_8_MHZ
 LDW X, 44 ; 128 kHz
 BTJT (__LIB_CPU_OPT), 0, ::__LBL_DO_DELAY
-LDW X, 42 * 8 * 12 ; 24 MHz, 1 wait state
+LDW X, 42 * 8 * 18 ; 24 MHz, 1 wait state
 JRA ::__LBL_DO_DELAY
 :::__LBL_16_OR_8_MHZ
 LDW X, 42 * 8 * 16 ; 16 MHz
