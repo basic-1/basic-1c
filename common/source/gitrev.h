@@ -1,1 +1,1 @@
-#define B1_GIT_REVISION "78"
+#define B1_GIT_REVISION "79"

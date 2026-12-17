@@ -1,4 +1,4 @@
-; sends string data over SPI1 bus
+; sends string data over SPI bus
 ; X - string to send
 ASM
 PUSHW X
@@ -15,14 +15,13 @@ JREQ ::__LBL_EXIT
 PUSH A
 
 :::__LBL_NEXT
+LD A, (1, X)
+LD (SPI1_DR), A
 INCW X
-LD A, (X)
+DEC (1, SP)
 
 :::__LBL_WAIT_SPI1_TXE
 BTJF (SPI1_SR), SPI1_SR_TXE_POS, ::__LBL_WAIT_SPI1_TXE
-LD (SPI1_DR), A
-
-DEC (1, SP)
 JRNE ::__LBL_NEXT
 
 POP A

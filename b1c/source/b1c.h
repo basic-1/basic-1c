@@ -67,8 +67,8 @@ private:
 	std::pair<B1_CMP_STATE, std::vector<std::wstring>> _state;
 	std::map<int32_t, std::wstring> _src_lines;
 
-	//       gen. name                type     dim  volatile mem   static const
-	std::map<std::wstring, std::tuple<B1Types, int, bool,    bool, bool,  bool>> _vars;
+	//       gen. name                type     dim  volatile mem   static const ref
+	std::map<std::wstring, std::tuple<B1Types, int, bool,    bool, bool,  bool, bool>> _vars;
 	//       var name                type     values
 	std::map<std::wstring, std::pair<B1Types, std::vector<std::wstring>>> _const_init;
 
@@ -98,6 +98,8 @@ private:
 	bool is_const_var(const std::wstring &name) const;
 	int get_var_dim(const std::wstring &name) const;
 	B1Types get_var_type(const std::wstring &name) const;
+	void put_var_ref(const std::wstring &name);
+	bool get_var_ref(const std::wstring &name) const;
 
 	bool fn_exists(const std::wstring &name);
 	bool add_ufn(bool global, const std::wstring &nm, const B1Types rt, const std::vector<B1_CMP_FN_ARG> &arglist);
@@ -161,6 +163,7 @@ private:
 	bool is_volatile_used(const B1_CMP_CMD &cmd);
 	B1C_T_ERROR remove_duplicate_assigns(bool &changed);
 	B1C_T_ERROR remove_self_assigns(bool &changed);
+	std::wstring get_ioctl_label_name(const B1_CMP_CMD &cmd);
 	B1C_T_ERROR remove_jumps(bool &changed);
 	void remove_compare_op(B1_CMP_CMDS::iterator i, bool is_true);
 	B1C_T_ERROR remove_redundant_comparisons(bool &changed);
@@ -262,8 +265,8 @@ class B1Compiler
 	friend class B1FileCompiler;
 
 private:
-	//       gen. name                type     dim  volatile mem   static const
-	std::map<std::wstring, std::tuple<B1Types, int, bool,    bool, bool,  bool>> _global_vars;
+	//       gen. name                type     dim  volatile mem   static const ref
+	std::map<std::wstring, std::tuple<B1Types, int, bool,    bool, bool,  bool, bool>> _global_vars;
 	//       var name                scalar   values
 	std::map<std::wstring, std::pair<B1Types, std::vector<std::wstring>>> _global_const_init;
 
@@ -300,6 +303,8 @@ protected:
 	bool is_global_const_var(const std::wstring &name) const;
 	int get_global_var_dim(const std::wstring &name) const;
 	B1Types get_global_var_type(const std::wstring &name) const;
+	void put_global_var_ref(const std::wstring &name);
+	bool get_global_var_ref(const std::wstring &name) const;
 
 	bool global_fn_exists(const std::wstring &name);
 	bool add_global_ufn(const std::wstring &nm, const B1Types rt, const std::vector<B1_CMP_FN_ARG> &arglist, const std::wstring &in);

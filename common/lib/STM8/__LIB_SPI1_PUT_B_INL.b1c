@@ -1,6 +1,6 @@
 ; sends one byte value from A register over SPI bus
 ASM
+LD (SPI1_DR), A
 :::__LBL_WAIT_SPI1_TXE
 BTJF (SPI1_SR), SPI1_SR_TXE_POS, ::__LBL_WAIT_SPI1_TXE
-LD (SPI1_DR), A
 ENDASM

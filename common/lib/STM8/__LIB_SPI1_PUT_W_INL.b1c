@@ -1,11 +1,11 @@
 ; sends a 16-bit integer value from X register over SPI bus
 ASM
 RLWA X
+LD (SPI1_DR), A
 :::__LBL_WAIT_SPI1_TXE_1
 BTJF (SPI1_SR), SPI1_SR_TXE_POS, ::__LBL_WAIT_SPI1_TXE_1
-LD (SPI1_DR), A
 RLWA X
+LD (SPI1_DR), A
 :::__LBL_WAIT_SPI1_TXE_2
 BTJF (SPI1_SR), SPI1_SR_TXE_POS, ::__LBL_WAIT_SPI1_TXE_2
-LD (SPI1_DR), A
 ENDASM

@@ -17,6 +17,8 @@
 #include <list>
 #include <stack>
 #include <functional>
+#include <unordered_map>
+#include <queue>
 
 #include "../../common/source/version.h"
 #include "../../common/source/gitrev.h"
@@ -106,7 +108,7 @@ B1C_T_ERROR B1FileCompiler::put_var_name(const std::wstring &name, const B1Types
 		auto gen_name = get_name_space_prefix() + (is_mem_var ? L"__MEM_" : (is_const ? L"__CONST_" : L"__VAR_")) + name;
 
 		_var_names[name] = gen_name;
-		_vars[gen_name] = std::make_tuple(type, dims, is_volatile, is_mem_var, is_static, is_const);
+		_vars[gen_name] = std::make_tuple(type, dims, is_volatile, is_mem_var, is_static, is_const, false);
 	}
 
 	if(is_global)
@@ -225,6 +227,31 @@ B1Types B1FileCompiler::get_var_type(const std::wstring &name) const
 	}
 
 	return _compiler.get_global_var_type(name);
+}
+
+void B1FileCompiler::put_var_ref(const std::wstring &name)
+{
+	auto var = _vars.find(name);
+
+	if(var != _vars.end())
+	{
+		std::get<6>(var->second) = true;
+		return;
+	}
+
+	_compiler.put_global_var_ref(name);
+}
+
+bool B1FileCompiler::get_var_ref(const std::wstring &name) const
+{
+	auto var = _vars.find(name);
+
+	if(var != _vars.end())
+	{
+		return std::get<6>(var->second);
+	}
+
+	return _compiler.get_global_var_ref(name);
 }
 
 // check function existence by name (standard, local and global)
@@ -1654,6 +1681,8 @@ B1C_T_ERROR B1FileCompiler::st_ioctl()
 					{
 						var_name = data + cmd.extra_data;
 					}
+					put_var_ref(var_name);
+					_compiler.mark_var_used(var_name, false);
 					emit_command(L"IOCTL", std::vector<B1_TYPED_VALUE>({ B1_TYPED_VALUE(L"\"" + dev_name + L"\"", B1Types::B1T_STRING), B1_TYPED_VALUE(L"\"" + cmd_name + L"\"", B1Types::B1T_STRING), B1_TYPED_VALUE(var_name, B1Types::B1T_VARREF) }));
 				}
 				else					
@@ -5189,46 +5218,119 @@ B1C_T_ERROR B1FileCompiler::remove_self_assigns(bool &changed)
 	return B1C_T_ERROR::B1C_RES_OK;
 }
 
+std::wstring B1FileCompiler::get_ioctl_label_name(const B1_CMP_CMD &cmd)
+{
+	std::wstring lname;
+
+	if(cmd.cmd == L"IOCTL")
+	{
+		if(cmd.args.size() == 3)
+		{
+			auto dev_real_name = _global_settings.GetIoDeviceName(Utils::str_rtrim(Utils::str_ltrim(cmd.args[0][0].value, L"\""), L"\""));
+
+			Settings::IoCmd iocmd;
+			if(_global_settings.GetIoCmd(dev_real_name, Utils::str_rtrim(Utils::str_ltrim(cmd.args[1][0].value, L"\""), L"\""), iocmd))
+			{
+				if(iocmd.data_type == B1Types::B1T_LABEL)
+				{
+					return Utils::str_rtrim(Utils::str_ltrim(cmd.args[2][0].value, L"\""), L"\"");
+				}
+			}
+
+		}
+	}
+
+	return lname;
+}
+
 B1C_T_ERROR B1FileCompiler::remove_jumps(bool &changed)
 {
 	changed = false;
 
-	// remove all commands between JMP, RET or END and the next label
+	// dead code elimination
+	//                    code line       is_reachable
+	std::vector<std::pair<const_iterator, bool>> code_lines;
+	//                 label name    index of the code line that follows the label
+	std::unordered_map<std::wstring, size_t> labels;
+	// execution paths to inspect (indexes of the code lines in code_lines array)
+	std::queue<size_t> paths;
+
+	// the program start
+	paths.push(0);
+
+	// build code lines list
 	for(auto i = cbegin(); i != cend(); i++)
 	{
 		auto &cmd = *i;
 
 		if(B1CUtils::is_label(cmd))
 		{
+			labels[cmd.cmd] = code_lines.size();
+
+			// assume all user-defined functions should be preserved
+			if(B1CUtils::is_def_fn(cmd.cmd))
+			{
+				paths.push(code_lines.size());
+			}
+		}
+		else
+		{
+			code_lines.emplace_back(std::make_pair(i, false));
+		}
+	}
+
+	// traverse all possible paths marking code lines as reachable
+	while(!paths.empty())
+	{
+		// extract a path pointer
+		size_t i = paths.front();
+		paths.pop();
+
+		// the line is already reachable
+		auto &cl = code_lines[i];
+		if(cl.second)
+		{
 			continue;
 		}
 
-		if(cmd.cmd == L"JMP" || cmd.cmd == L"RET" || cmd.cmd == L"END")
+		// get label name from instructions that can reference other code lines
+		const auto &cmd = cl.first->cmd;
+		auto label = (cmd == L"JMP" || cmd == L"CALL" || cmd == L"JT" || cmd == L"JF") ? cl.first->args[0][0].value :
+			(cmd == L"ERR") ? cl.first->args[1][0].value :
+			(cmd == L"IOCTL") ? get_ioctl_label_name(*cl.first) :
+			L"";
+
+		// some branching instruction, add new path
+		if(!label.empty())
 		{
-			for(i++; i != cend(); i++)
+			if(labels.count(label))
 			{
-				auto &cmd1 = *i;
-
-				if(B1CUtils::is_label(cmd1) || cmd1.cmd == L"LA" || cmd1.cmd == L"LF")
-				{
-					break;
-				}
-
-				if(!(cmd1.cmd == L"DAT" || cmd1.cmd == L"DEF" || cmd1.cmd == L"MA" || cmd1.cmd == L"NS" || cmd1.cmd == L"END" ||
-					 (cmd1.cmd == L"GA" && cmd1.args[1].size() > 1) || B1CUtils::is_log_op(cmd1)
-					))
-				{
-					erase(i--);
-					changed = true;
-				}
+				paths.push(labels[label]);
 			}
+		}
 
-			if(i == cend())
+		// mark the line as reachable
+		cl.second = true;
+		// if the cutrrent instruction does not terminate the execution put the next line into path
+		if(cmd != L"RET" && cmd != L"JMP" && cmd != L"END")
+		{
+			if(i + 1 < code_lines.size())
 			{
-				break;
+				paths.push(i + 1);
 			}
 		}
 	}
+
+	for(const auto &cl: code_lines)
+	{
+		// remove the code line if it is not reachable (preserving some special instructions)
+		if(!cl.second && cl.first->cmd != L"DAT" && cl.first->cmd != L"END" && cl.first->cmd != L"GA" && cl.first->cmd != L"MA")
+		{
+			erase(cl.first);
+			changed = true;
+		}
+	}
+
 
 	// remove jumps on the next commmand
 	for(auto i = cbegin(); i != cend(); i++)
@@ -6002,9 +6104,16 @@ std::wstring B1FileCompiler::set_to_init_value(B1_CMP_CMD &cmd, const std::map<s
 
 	if(cmd.cmd == L"IOCTL")
 	{
-		if(cmd.args.size() > 2 && cmd.args[2][0].type != B1Types::B1T_VARREF)
+		if(cmd.args.size() > 2)
 		{
-			set_to_init_value_arg(cmd.args[2], false, vars, init, changed);
+			if(cmd.args[2][0].type == B1Types::B1T_VARREF)
+			{
+				return cmd.args[2][0].value;
+			}
+			else
+			{
+				set_to_init_value_arg(cmd.args[2], false, vars, init, changed);
+			}
 		}
 
 		return L"";
@@ -6064,7 +6173,7 @@ B1C_T_ERROR B1FileCompiler::reuse_imm_values(bool init, bool &changed)
 			continue;
 		}
 
-		if((cmd.cmd == L"GA" || cmd.cmd == L"GF") && !is_volatile_var(cmd.args[0][0].value) && !is_mem_var_name(cmd.args[0][0].value) && get_var_dim(cmd.args[0][0].value) == 0)
+		if((cmd.cmd == L"GA" || cmd.cmd == L"GF") && !is_volatile_var(cmd.args[0][0].value) && !is_mem_var_name(cmd.args[0][0].value) && get_var_dim(cmd.args[0][0].value) == 0 && !get_var_ref(cmd.args[0][0].value))
 		{
 			auto type = get_var_type(cmd.args[0][0].value);
 
@@ -6397,7 +6506,7 @@ B1_T_ERROR B1FileCompiler::get_type(B1_TYPED_VALUE &v, bool read, std::map<std::
 				il->second[1].first = com_type;
 				v.type = com_type;
 
-				_vars[v.value] = std::make_tuple(com_type, 0, false, false, false, false);
+				_vars[v.value] = std::make_tuple(com_type, 0, false, false, false, false, false);
 
 				iif_locals.erase(il);
 			}
@@ -6409,7 +6518,7 @@ B1_T_ERROR B1FileCompiler::get_type(B1_TYPED_VALUE &v, bool read, std::map<std::
 			else
 			{
 				// internal variable of IIF$ pseudo-function
-				_vars[v.value] = std::make_tuple(v.type, 0, false, false, false, false);
+				_vars[v.value] = std::make_tuple(v.type, 0, false, false, false, false, false);
 			}
 		}
 
@@ -6515,7 +6624,7 @@ B1_T_ERROR B1FileCompiler::get_type(B1_TYPED_VALUE &v, bool read, std::map<std::
 			return B1_RES_ETYPMISM;
 		}
 
-		_vars[v.value] = std::make_tuple(v.type, 0, false, false, false, false);
+		_vars[v.value] = std::make_tuple(v.type, 0, false, false, false, false, false);
 	}
 
 	return B1_RES_OK;
@@ -6612,7 +6721,7 @@ B1_T_ERROR B1FileCompiler::get_type(B1_CMP_ARG &a, bool read, std::map<std::wstr
 		return B1_RES_ETYPMISM;
 	}
 
-	_vars[a[0].value] = std::make_tuple(a[0].type, (int)a.size() - 1, false, false, false, false);
+	_vars[a[0].value] = std::make_tuple(a[0].type, (int)a.size() - 1, false, false, false, false, false);
 
 	return B1_RES_OK;
 }
@@ -6684,7 +6793,7 @@ B1C_T_ERROR B1FileCompiler::put_types()
 					else
 					{
 						cmd.args[1][0].type = cmd.args[0][0].type;
-						_vars[cmd.args[1][0].value] = std::make_tuple(cmd.args[0][0].type, 0, false, false, false, false);
+						_vars[cmd.args[1][0].value] = std::make_tuple(cmd.args[0][0].type, 0, false, false, false, false, false);
 					}
 					continue;
 				}
@@ -6744,7 +6853,7 @@ B1C_T_ERROR B1FileCompiler::put_types()
 					else
 					{
 						cmd.args[2][0].type = com_type;
-						_vars[cmd.args[2][0].value] = std::make_tuple(com_type, 0, false, false, false, false);
+						_vars[cmd.args[2][0].value] = std::make_tuple(com_type, 0, false, false, false, false, false);
 					}
 					continue;
 				}
@@ -8977,6 +9086,11 @@ B1C_T_ERROR B1FileCompiler::calc_vars_usage()
 				{
 					read = false;
 				}
+				else
+				if(cmd.cmd == L"IOCTL")
+				{
+					read = (a[0][0].type != B1Types::B1T_VARREF);
+				}
 
 				err = calc_vars_usage(*a, read);
 				if(err != B1C_T_ERROR::B1C_RES_OK)
@@ -10603,7 +10717,7 @@ B1C_T_ERROR B1Compiler::put_global_var_name(const std::wstring &name, const B1Ty
 		auto gen_name = (is_mem_var ? L"__MEM_" : (is_const ? L"__CONST_" : L"__VAR_")) + name;
 
 		_global_var_names[name] = gen_name;
-		_global_vars[gen_name] = std::make_tuple(type, dims, is_volatile, is_mem_var, is_static, is_const);
+		_global_vars[gen_name] = std::make_tuple(type, dims, is_volatile, is_mem_var, is_static, is_const, false);
 	}
 	return B1C_T_ERROR::B1C_RES_OK;
 }
@@ -10642,6 +10756,18 @@ B1Types B1Compiler::get_global_var_type(const std::wstring &name) const
 {
 	auto g = _global_vars.find(name);
 	return (g == _global_vars.end()) ? B1Types::B1T_UNKNOWN : std::get<0>(g->second);
+}
+
+void B1Compiler::put_global_var_ref(const std::wstring& name)
+{
+	auto g = _global_vars.find(name);
+	if(g != _global_vars.end()) std::get<6>(g->second) = true;
+}
+
+bool B1Compiler::get_global_var_ref(const std::wstring& name) const
+{
+	auto g = _global_vars.find(name);
+	return (g == _global_vars.end()) ? false : std::get<6>(g->second);
 }
 
 // check global user function existence by name

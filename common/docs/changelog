@@ -1,3 +1,11 @@
+b1c (1.0.0-79) unstable; urgency=low
+
+  * fixed bug with IOCTL stmt that used variable reference (VARREF)
+  * better dead code elimination algorithm implemented
+  * some SPI functions revised
+
+ -- Nikolay Pletnev <b1justomore@gmail.com>  Thu, 17 Dec 2026 19:03:05 +0300
+
 b1c (1.0.0-78) unstable; urgency=low
 
   * a bug in IOCTL CPU, DELAYMS procedure fixed

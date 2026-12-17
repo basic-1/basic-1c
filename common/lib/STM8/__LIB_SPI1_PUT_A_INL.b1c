@@ -1,13 +1,13 @@
-; sends array data over SPI1 bus
+; sends array data over SPI bus
 ; X - address of data to send, Y - the data size (in bytes)
 ASM
 :::__LBL_NEXT
 LD A, (X)
-
-:::__LBL_WAIT_SPI1_TXE
-BTJF (SPI1_SR), SPI1_SR_TXE_POS, ::__LBL_WAIT_SPI1_TXE
 LD (SPI1_DR), A
 INCW X
 DECW Y
+
+:::__LBL_WAIT_SPI1_TXE
+BTJF (SPI1_SR), SPI1_SR_TXE_POS, ::__LBL_WAIT_SPI1_TXE
 JRNE ::__LBL_NEXT
 ENDASM

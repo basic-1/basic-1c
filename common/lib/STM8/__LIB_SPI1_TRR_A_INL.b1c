@@ -1,19 +1,26 @@
-; transfers array data over SPI1 bus (full-duplex mode)
+; transfers array data over SPI bus (full-duplex mode)
 ; X - data address, Y - data size (in bytes)
 ASM
-:::__LBL_WAIT_SPI1_TXE
-BTJF (SPI1_SR), SPI1_SR_TXE_POS, ::__LBL_WAIT_SPI1_TXE
-
-:::__LBL_NEXT
 LD A, (X)
 LD (SPI1_DR), A
+DECW Y
+JREQ ::__LBL_LAST_BYTE
+
+:::__LBL_NEXT
+LD A, (1, X)
 
 :::__LBL_WAIT_SPI1_RXNE
 BTJF (SPI1_SR), SPI1_SR_RXNE_POS, ::__LBL_WAIT_SPI1_RXNE
+LD (SPI1_DR), A
 LD A, (SPI1_DR)
 LD (X), A
 
 INCW X
 DECW Y
 JRNE ::__LBL_NEXT
+
+:::__LBL_LAST_BYTE
+BTJF (SPI1_SR), SPI1_SR_RXNE_POS, ::__LBL_LAST_BYTE
+LD A, (SPI1_DR)
+LD (X), A
 ENDASM
