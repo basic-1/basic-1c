@@ -161,8 +161,15 @@ std::wstring B1FileCompiler::get_var_name(const std::wstring &name, bool &expl)
 	// implicitly declared variable
 	if(gen_name.empty())
 	{
-		expl = false;
-		gen_name = get_name_space_prefix() + L"__VAR_" + name;
+		if(B1CUtils::get_sysvar(name) == nullptr)
+		{
+			expl = false;
+			gen_name = get_name_space_prefix() + L"__VAR_" + name;
+		}
+		else
+		{
+			gen_name = name;
+		}
 		_var_names.emplace(std::make_pair(name, gen_name));
 	}
 
@@ -291,7 +298,7 @@ bool B1FileCompiler::add_ufn(bool global, const std::wstring &nm, const B1Types 
 }
 
 // returns pointer to B1_CMP_FN class of the function identified by name, arg. count and arg. types (standard, local, global)
-const B1_CMP_FN *B1FileCompiler::get_fn(const B1_TYPED_VALUE &val)
+const B1_CMP_FN *B1FileCompiler::get_fn(const B1_TYPED_VALUE &val) const
 {
 	auto fn = B1_CMP_FNS::get_fn(val);
 
@@ -313,7 +320,7 @@ const B1_CMP_FN *B1FileCompiler::get_fn(const B1_TYPED_VALUE &val)
 }
 
 // returns pointer to B1_CMP_FN class of the function identified by name, arg. count and arg. types (standard, local, global)
-const B1_CMP_FN *B1FileCompiler::get_fn(const B1_CMP_ARG &arg)
+const B1_CMP_FN *B1FileCompiler::get_fn(const B1_CMP_ARG &arg) const
 {
 	auto fn = B1_CMP_FNS::get_fn(arg);
 
@@ -2091,7 +2098,7 @@ B1C_T_ERROR B1FileCompiler::st_dim(bool first_run, bool is_const_st)
 
 		name = Utils::str_toupper(B1CUtils::get_progline_substring(b1_curr_prog_line_offset, b1_curr_prog_line_offset + len));
 
-		if(Utils::check_const_name(name))
+		if(Utils::check_const_name(name) || B1CUtils::get_sysvar(name) != nullptr)
 		{
 			return static_cast<B1C_T_ERROR>(B1_RES_EIDINUSE);
 		}
@@ -2680,7 +2687,7 @@ B1_T_ERROR B1FileCompiler::st_def(bool first_run)
 	// get name
 	name = Utils::str_toupper(B1CUtils::get_progline_substring(b1_curr_prog_line_offset, b1_curr_prog_line_offset + len));
 
-	if(Utils::check_const_name(name))
+	if(Utils::check_const_name(name) || B1CUtils::get_sysvar(name) != nullptr)
 	{
 		return B1_RES_EIDINUSE;
 	}
@@ -2725,6 +2732,11 @@ B1_T_ERROR B1FileCompiler::st_def(bool first_run)
 			// process function argument
 			std::wstring arg;
 			arg = Utils::str_toupper(B1CUtils::get_progline_substring(b1_curr_prog_line_offset, b1_curr_prog_line_offset + len));
+
+			if(Utils::check_const_name(arg) || B1CUtils::get_sysvar(arg) != nullptr)
+			{
+				return B1_RES_EIDINUSE;
+			}
 			for(const auto &a: args)
 			{
 				if(a == arg)
@@ -4080,7 +4092,7 @@ B1C_T_ERROR B1FileCompiler::st_input()
 
 		if(first)
 		{
-			emit_command(L"SET", std::vector<std::wstring>({ L"ERR", L"0" }));
+			emit_command(L"=", std::vector<std::wstring>({ L"0", L"ERR" }));
 			first = false;
 		}
 
@@ -4119,7 +4131,8 @@ B1C_T_ERROR B1FileCompiler::st_input()
 				}
 			}
 
-			emit_command(L"ERR", { B1_CMP_ARG(L""), rep_label });
+			emit_command(L"==", std::vector<std::wstring>({ L"ERR", L"0" }));
+			emit_command(L"JF", { rep_label });
 		}
 
 		get_prompt = false;
@@ -4618,9 +4631,9 @@ B1C_T_ERROR B1FileCompiler::remove_unused_labels(bool &changed)
 			labels.push_back(std::pair<const_iterator, std::wstring>(cmdi, cmdi->cmd));
 		}
 		else
-		if(cmdi->cmd == L"JMP" || cmdi->cmd == L"JF" || cmdi->cmd == L"JT" || cmdi->cmd == L"CALL" || cmdi->cmd == L"ERR" || (cmdi->cmd == L"RST" && cmdi->args.size() > 1))
+		if(cmdi->cmd == L"JMP" || cmdi->cmd == L"JF" || cmdi->cmd == L"JT" || cmdi->cmd == L"CALL" || (cmdi->cmd == L"RST" && cmdi->args.size() > 1))
 		{
-			used_labels.insert(cmdi->args[(cmdi->cmd == L"RST" || cmdi->cmd == L"ERR") ? 1 : 0][0].value);
+			used_labels.insert(cmdi->args[(cmdi->cmd == L"RST") ? 1 : 0][0].value);
 		}
 	}
 
@@ -4717,9 +4730,9 @@ B1C_T_ERROR B1FileCompiler::remove_duplicate_labels(bool &changed)
 				continue;
 			}
 
-			if(cmd.cmd == L"JMP" || cmd.cmd == L"JF" || cmd.cmd == L"JT" || cmd.cmd == L"CALL" || cmd.cmd == L"ERR" || (cmd.cmd == L"RST" && cmd.args.size() > 1))
+			if(cmd.cmd == L"JMP" || cmd.cmd == L"JF" || cmd.cmd == L"JT" || cmd.cmd == L"CALL" || (cmd.cmd == L"RST" && cmd.args.size() > 1))
 			{
-				int i = (cmd.cmd == L"RST" || cmd.cmd == L"ERR") ? 1 : 0;
+				int i = (cmd.cmd == L"RST") ? 1 : 0;
 				auto rep = toreplace.find(cmd.args[i][0].value);
 				if(rep != toreplace.end())
 				{
@@ -4793,11 +4806,6 @@ bool B1FileCompiler::is_udef_used(const B1_CMP_CMD &cmd)
 	}
 
 	if(cmd.cmd == L"IN")
-	{
-		return is_udef_used(cmd.args[1]);
-	}
-
-	if(cmd.cmd == L"SET")
 	{
 		return is_udef_used(cmd.args[1]);
 	}
@@ -4923,11 +4931,6 @@ bool B1FileCompiler::is_volatile_used(const B1_CMP_CMD &cmd)
 		return is_volatile_used(cmd.args[1]);
 	}
 
-	if(cmd.cmd == L"SET")
-	{
-		return is_volatile_used(cmd.args[1]);
-	}
-
 	if(cmd.cmd == L"IOCTL")
 	{
 		return (cmd.args.size() > 2) ? is_volatile_used(cmd.args[2]) : false;
@@ -5047,9 +5050,9 @@ B1C_T_ERROR B1FileCompiler::remove_duplicate_assigns(bool &changed)
 				continue;
 			}
 
-			if(cmd1.cmd == L"JMP" || cmd1.cmd == L"JT" || cmd1.cmd == L"JF" || cmd1.cmd == L"ERR")
+			if(cmd1.cmd == L"JMP" || cmd1.cmd == L"JT" || cmd1.cmd == L"JF")
 			{
-				jumps.insert(cmd1.args[cmd1.cmd == L"ERR" ? 1 : 0][0].value);
+				jumps.insert(cmd1.args[0][0].value);
 			}
 
 			if(cmd1.cmd == L"CALL" || cmd1.cmd == L"END" || cmd1.cmd == L"RET")
@@ -5296,7 +5299,6 @@ B1C_T_ERROR B1FileCompiler::remove_jumps(bool &changed)
 		// get label name from instructions that can reference other code lines
 		const auto &cmd = cl.first->cmd;
 		auto label = (cmd == L"JMP" || cmd == L"CALL" || cmd == L"JT" || cmd == L"JF") ? cl.first->args[0][0].value :
-			(cmd == L"ERR") ? cl.first->args[1][0].value :
 			(cmd == L"IOCTL") ? get_ioctl_label_name(*cl.first) :
 			L"";
 
@@ -5428,7 +5430,7 @@ void B1FileCompiler::remove_compare_op(B1_CMP_CMDS::iterator i, bool is_true)
 			continue;
 		}
 
-		if(B1CUtils::is_log_op(cmd) || cmd.cmd == L"JMP" || cmd.cmd == L"END" || cmd.cmd == L"RET" || cmd.cmd == L"ERR")
+		if(B1CUtils::is_log_op(cmd) || cmd.cmd == L"JMP" || cmd.cmd == L"END" || cmd.cmd == L"RET")
 		{
 			break;
 		}
@@ -5465,7 +5467,7 @@ B1C_T_ERROR B1FileCompiler::remove_redundant_comparisons(bool &changed)
 					break;
 				}
 
-				if(B1CUtils::is_log_op(cmd1) || cmd1.cmd == L"JMP" || cmd1.cmd == L"END" || cmd1.cmd == L"RET" || cmd1.cmd == L"ERR" || cmd1.cmd == L"RETVAL")
+				if(B1CUtils::is_log_op(cmd1) || cmd1.cmd == L"JMP" || cmd1.cmd == L"END" || cmd1.cmd == L"RET" || cmd1.cmd == L"RETVAL")
 				{
 					erase(i--);
 
@@ -6079,7 +6081,7 @@ std::wstring B1FileCompiler::set_to_init_value(B1_CMP_CMD &cmd, const std::map<s
 		return L"";
 	}
 
-	if(cmd.cmd == L"OUT" || cmd.cmd == L"SET")
+	if(cmd.cmd == L"OUT")
 	{
 		set_to_init_value_arg(cmd.args[1], false, vars, init, changed);
 		return L"";
@@ -6531,6 +6533,15 @@ B1_T_ERROR B1FileCompiler::get_type(B1_TYPED_VALUE &v, bool read, std::map<std::
 		return B1_RES_OK;
 	}
 
+	auto sysvar = B1CUtils::get_sysvar(v);
+	if(sysvar != nullptr)
+	{
+		// system variable
+		v.type = sysvar->type;
+		_vars[v.value] = std::make_tuple(v.type, 0, sysvar->is_volatile, false, false, sysvar->is_const, false);
+		return B1_RES_OK;
+	}
+
 	auto fn = get_fn(v);
 	if(fn != nullptr)
 	{
@@ -6747,7 +6758,7 @@ B1C_T_ERROR B1FileCompiler::put_types()
 		if(	cmd.cmd == L"GF" || cmd.cmd == L"LA" || cmd.cmd == L"LF" || cmd.cmd == L"NS" ||
 			cmd.cmd == L"CALL" || cmd.cmd == L"JMP" || cmd.cmd == L"JF" || cmd.cmd == L"JT" ||
 			cmd.cmd == L"END" || cmd.cmd == L"RET" || cmd.cmd == L"DAT" || cmd.cmd == L"RST" ||
-			cmd.cmd == L"ERR" || cmd.cmd == L"DEF" || cmd.cmd == L"INT")
+			cmd.cmd == L"DEF" || cmd.cmd == L"INT")
 		{
 			continue;
 		}
@@ -6917,10 +6928,6 @@ B1C_T_ERROR B1FileCompiler::put_types()
 					continue;
 				}
 				if(cmd.cmd == L"IN" && a != cmd.args.begin() + 1)
-				{
-					continue;
-				}
-				if(cmd.cmd == L"SET" && a != cmd.args.begin() + 1)
 				{
 					continue;
 				}
@@ -7413,7 +7420,7 @@ B1C_T_ERROR B1FileCompiler::reuse_locals(bool &changed)
 					can_reuse = false;
 					break;
 				}
-				if(i->cmd == L"JMP" || i->cmd == L"JT" || i->cmd == L"JF" || i->cmd == L"ERR")
+				if(i->cmd == L"JMP" || i->cmd == L"JT" || i->cmd == L"JF")
 				{
 					can_reuse = false;
 					break;
@@ -7525,7 +7532,7 @@ B1C_T_ERROR B1FileCompiler::reuse_vars(bool &changed)
 			auto &cmd1 = *j;
 
 			if(	B1CUtils::is_label(cmd1) || cmd1.cmd == L"JMP" || cmd1.cmd == L"JT" || cmd1.cmd == L"JF" || cmd1.cmd == L"CALL" ||
-				cmd1.cmd == L"RET" || cmd1.cmd == L"ERR" || cmd1.cmd == L"END" || cmd1.cmd == L"DEF")
+				cmd1.cmd == L"RET" || cmd1.cmd == L"END" || cmd1.cmd == L"DEF")
 			{
 				break;
 			}
@@ -7643,7 +7650,7 @@ B1C_T_ERROR B1FileCompiler::reuse_vars(bool &changed)
 				auto &cmd1 = *j;
 
 				if (B1CUtils::is_label(cmd1) || cmd1.cmd == L"JMP" || cmd1.cmd == L"JT" || cmd1.cmd == L"JF" || cmd1.cmd == L"CALL" ||
-					cmd1.cmd == L"RET" || cmd1.cmd == L"ERR" || cmd1.cmd == L"END" || cmd1.cmd == L"DEF" ||
+					cmd1.cmd == L"RET" || cmd1.cmd == L"END" || cmd1.cmd == L"DEF" ||
 					(is_udef_used(cmd1) && !is_gen_local(cmd.args[1][0].value)))
 				{
 					break;
@@ -8268,14 +8275,6 @@ B1C_T_ERROR B1FileCompiler::eval_imm_exps(bool &changed)
 			}
 		}
 		else
-		if(cmd.cmd == L"SET")
-		{
-			if(eval_imm_fn_arg(cmd.args[1]))
-			{
-				changed = true;
-			}
-		}
-		else
 		if(cmd.cmd == L"IOCTL")
 		{
 			if(cmd.args.size() > 2 && eval_imm_fn_arg(cmd.args[2]))
@@ -8718,17 +8717,6 @@ B1C_T_ERROR B1FileCompiler::remove_unused_vars(bool &changed)
 			continue;
 		}
 
-		if(cmd.cmd == L"SET")
-		{
-			err = remove_unused_vars(cmd.args[1], changed);
-			if(err != B1C_T_ERROR::B1C_RES_OK)
-			{
-				return err;
-			}
-
-			continue;
-		}
-
 		if(cmd.cmd == L"IOCTL")
 		{
 			if(cmd.args.size() > 2)
@@ -8966,7 +8954,7 @@ B1C_T_ERROR B1FileCompiler::calc_vars_usage()
 		if(cmd.cmd == L"GF" || cmd.cmd == L"LA" || cmd.cmd == L"LF" || cmd.cmd == L"NS" ||
 			cmd.cmd == L"CALL" || cmd.cmd == L"JMP" || cmd.cmd == L"JF" || cmd.cmd == L"JT" ||
 			cmd.cmd == L"END" || cmd.cmd == L"RET" || cmd.cmd == L"DAT" || cmd.cmd == L"RST" ||
-			cmd.cmd == L"ERR" || cmd.cmd == L"DEF" || cmd.cmd == L"INT")
+			cmd.cmd == L"DEF" || cmd.cmd == L"INT")
 		{
 			continue;
 		}
@@ -9066,10 +9054,6 @@ B1C_T_ERROR B1FileCompiler::calc_vars_usage()
 					continue;
 				}
 				if(cmd.cmd == L"IN" && a != cmd.args.begin() + 1)
-				{
-					continue;
-				}
-				if(cmd.cmd == L"SET" && a != cmd.args.begin() + 1)
 				{
 					continue;
 				}
@@ -9967,17 +9951,6 @@ B1C_T_ERROR B1FileCompiler::put_fn_def_values()
 				{
 					return err;
 				}
-			}
-
-			continue;
-		}
-
-		if(cmd.cmd == L"SET")
-		{
-			err = put_fn_def_values(cmd.args[1]);
-			if(err != B1C_T_ERROR::B1C_RES_OK)
-			{
-				return err;
 			}
 
 			continue;

@@ -365,3 +365,20 @@ public:
 
 	virtual B1_T_ERROR ProcessNumPostfix(const std::wstring &postfix, int32_t &n) const;
 };
+
+
+class B1_CMP_SYSVAR
+{
+public:
+	std::wstring name;
+	B1Types type;
+	std::wstring int_name;      // internal name
+	bool is_volatile;			// volatile variable
+	bool is_const;				// constant variable
+	std::wstring file_name;		// name of file with variable declaration
+
+	B1_CMP_SYSVAR();
+	B1_CMP_SYSVAR(const std::wstring &nm, const B1Types tp, const std::wstring &int_nm, bool vlt, bool cnst, const std::wstring &fname);
+
+	bool operator==(const std::wstring &nm) const;
+};

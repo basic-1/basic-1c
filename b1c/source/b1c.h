@@ -103,8 +103,8 @@ private:
 
 	bool fn_exists(const std::wstring &name);
 	bool add_ufn(bool global, const std::wstring &nm, const B1Types rt, const std::vector<B1_CMP_FN_ARG> &arglist);
-	const B1_CMP_FN *get_fn(const B1_TYPED_VALUE &val);
-	const B1_CMP_FN *get_fn(const B1_CMP_ARG &arg);
+	const B1_CMP_FN *get_fn(const B1_TYPED_VALUE &val) const;
+	const B1_CMP_FN *get_fn(const B1_CMP_ARG &arg) const;
 	void change_ufn_names();
 
 	bool correct_rpn(B1_CMP_EXP_TYPE &res_type, B1_CMP_ARG &res, bool get_ref);

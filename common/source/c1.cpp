@@ -720,6 +720,10 @@ C1_T_ERROR C1Compiler::load_next_command(const std::wstring &line, const_iterato
 			{
 				return C1_T_ERROR::C1_RES_EINVLBNAME;
 			}
+			if(B1CUtils::get_sysvar(tv) != nullptr)
+			{
+				return static_cast<C1_T_ERROR>(B1_RES_EIDINUSE);
+			}
 			tv.value = add_namespace(tv.value);
 			args.push_back(tv.value);
 
@@ -1140,35 +1144,6 @@ C1_T_ERROR C1Compiler::load_next_command(const std::wstring &line, const_iterato
 			args.push_back(B1_CMP_ARG(tv.value, Utils::get_type_by_name(tv.value)));
 		}
 		else
-		if(cmd == L"SET")
-		{
-			if(offset == std::wstring::npos)
-			{
-				return static_cast<C1_T_ERROR>(B1_RES_ESYNTAX);
-			}
-
-			err = get_simple_arg(tmpline, tv, offset);
-			if(err != C1_T_ERROR::C1_RES_OK)
-			{
-				return err;
-			}
-			args.push_back(tv.value);
-
-			if(tv.value == L"ERR")
-			{
-				err = get_arg(tmpline, arg, offset);
-				if(err != C1_T_ERROR::C1_RES_OK)
-				{
-					return err;
-				}
-				args.push_back(arg);
-			}
-			else
-			{
-				return static_cast<C1_T_ERROR>(B1_RES_ESYNTAX);
-			}
-		}
-		else
 		if(cmd == L"JMP" || cmd == L"JF" || cmd == L"JT" || cmd == L"CALL" || cmd == L"GF" || cmd == L"LF" || cmd == L"IMP" || cmd == L"INI" || cmd == L"INL" || cmd == L"INT" || cmd == L"USES")
 		{
 			// read label name
@@ -1217,35 +1192,6 @@ C1_T_ERROR C1Compiler::load_next_command(const std::wstring &line, const_iterato
 					args.push_back(arg);
 				}
 			}
-		}
-		else
-		if(cmd == L"ERR")
-		{
-			// read error code (can be absent)
-			if(offset == std::wstring::npos)
-			{
-				return static_cast<C1_T_ERROR>(B1_RES_ESYNTAX);
-			}
-
-			auto sval = Utils::str_trim(get_next_value(tmpline, L",", offset));
-			args.push_back(sval);
-			if(offset == std::wstring::npos)
-			{
-				return static_cast<C1_T_ERROR>(B1_RES_ESYNTAX);
-			}
-
-			// read label name
-			err = get_simple_arg(tmpline, tv, offset);
-			if(err != C1_T_ERROR::C1_RES_OK)
-			{
-				return err;
-			}
-			if(!check_label_name(tv.value))
-			{
-				return C1_T_ERROR::C1_RES_EINVLBNAME;
-			}
-			tv.value = add_namespace(tv.value);
-			args.push_back(tv.value);
 		}
 		else
 		if(cmd == L"DAT")
@@ -1728,7 +1674,7 @@ C1_T_ERROR C1Compiler::read_and_check_vars(iterator begin, iterator end, bool in
 
 		if(	cmd.cmd == L"LA" || cmd.cmd == L"LF" || cmd.cmd == L"NS" || cmd.cmd == L"JMP" || cmd.cmd == L"JF" || cmd.cmd == L"JT" ||
 			cmd.cmd == L"CALL" || cmd.cmd == L"RET" || cmd.cmd == L"DAT" || cmd.cmd == L"RST" || cmd.cmd == L"END" || cmd.cmd == L"DEF" ||
-			cmd.cmd == L"ERR" || cmd.cmd == L"IMP" || cmd.cmd == L"INI" || cmd.cmd == L"INT" || cmd.cmd == L"INL" || cmd.cmd == L"USES")
+			cmd.cmd == L"IMP" || cmd.cmd == L"INI" || cmd.cmd == L"INT" || cmd.cmd == L"INL" || cmd.cmd == L"USES")
 		{
 			if(cmd.cmd == L"DAT")
 			{
@@ -2063,17 +2009,6 @@ C1_T_ERROR C1Compiler::read_and_check_vars(iterator begin, iterator end, bool in
 			continue;
 		}
 
-		if(cmd.cmd == L"SET")
-		{
-			auto err = check_arg(cmd.args[1]);
-			if(err != C1_T_ERROR::C1_RES_OK)
-			{
-				return err;
-			}
-
-			continue;
-		}
-
 		if(cmd.cmd == L"IOCTL")
 		{
 			if(cmd.args.size() > 2)
@@ -2105,6 +2040,24 @@ C1_T_ERROR C1Compiler::read_and_check_vars(iterator begin, iterator end, bool in
 			if(err != C1_T_ERROR::C1_RES_OK)
 			{
 				return err;
+			}
+		}
+	}
+
+	// modify records for system variables
+	for(auto &var: _vars)
+	{
+		auto sv = B1CUtils::get_sysvar(var.first);
+		if(sv != nullptr)
+		{
+			var.second.use_symbol = true;
+			var.second.symbol = sv->int_name;
+			var.second.is_volatile = sv->is_volatile;
+			var.second.is_const = sv->is_const;
+
+			if(!sv->file_name.empty())
+			{
+				_init_files.push_back(sv->file_name);
 			}
 		}
 	}
@@ -2273,17 +2226,6 @@ C1_T_ERROR C1Compiler::process_imm_str_values(const_iterator begin, const_iterat
 			continue;
 		}
 
-		if(cmd.cmd == L"SET")
-		{
-			auto err = process_imm_str_value(cmd.args[1]);
-			if(err != C1_T_ERROR::C1_RES_OK)
-			{
-				return err;
-			}
-
-			continue;
-		}
-
 		if(cmd.cmd == L"IOCTL")
 		{
 			if(cmd.args.size() > 2)
@@ -2433,6 +2375,12 @@ C1_T_ERROR C1Compiler::write_data_sec(bool code_init)
 		int32_t size, rep;
 		std::wstring type;
 
+		if(B1CUtils::get_sysvar(vn) != nullptr)
+		{
+			_all_symbols.insert(vn);
+			continue;
+		}
+
 		auto v = _mem_areas.find(vn);
 		if(v != _mem_areas.end())
 		{
@@ -2495,12 +2443,12 @@ C1_T_ERROR C1Compiler::write_data_sec(bool code_init)
 			}
 		}
 
-		if(!code_init && std::find(_init_files.cbegin(), _init_files.cend(), v->first) != _init_files.cend())
+		if(!code_init && std::find(_init_files.cbegin(), _init_files.cend(), vn) != _init_files.cend())
 		{
 			continue;
 		}
 
-		auto err = add_data_def(v->first, type, rep, v->second.is_volatile);
+		auto err = add_data_def(vn, type, rep, v->second.is_volatile);
 		if(err != C1_T_ERROR::C1_RES_OK)
 		{
 			return err;

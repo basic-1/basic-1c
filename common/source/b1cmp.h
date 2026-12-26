@@ -21,6 +21,7 @@
 class B1_CMP_CMD;
 class B1_CMP_ARG;
 class B1_TYPED_VALUE;
+class B1_CMP_SYSVAR;
 
 
 class B1CUtils
@@ -88,6 +89,9 @@ public:
 	static bool is_bin_op(const B1_CMP_CMD &cmd);
 
 	static bool get_asm_type(const B1Types type, std::wstring *asmtype = nullptr, int32_t *size = nullptr, int32_t *rep = nullptr, int32_t dimnum = 0);
+
+	static const B1_CMP_SYSVAR *get_sysvar(const B1_TYPED_VALUE &val);
+	static void replace_sysvar_names(B1_CMP_ARG &a);
 };
 
 

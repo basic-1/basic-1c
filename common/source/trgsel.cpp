@@ -9,6 +9,13 @@
 #include "trgsel.h"
 
 
+// system variables
+const std::vector<B1_CMP_SYSVAR> _sysvars =
+{
+	B1_CMP_SYSVAR(L"ERR", B1Types::B1T_BYTE, L"__LIB_ERR_LAST_ERR", true, false, L"__LIB_ERR_LAST_ERR"),
+};
+
+
 #ifdef B1_DEF_STD_FNS
 // standard functions definition
 std::vector<B1_CMP_FN> B1_CMP_FNS::_fns =

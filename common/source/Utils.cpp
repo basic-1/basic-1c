@@ -1520,3 +1520,27 @@ B1_T_ERROR Settings::ProcessNumPostfix(const std::wstring &postfix, int32_t &n) 
 
 	return B1_RES_OK;
 }
+
+
+B1_CMP_SYSVAR::B1_CMP_SYSVAR()
+: type(B1Types::B1T_UNKNOWN)
+, is_volatile(true)
+, is_const(true)
+{
+}
+
+B1_CMP_SYSVAR::B1_CMP_SYSVAR(const std::wstring &nm, const B1Types tp, const std::wstring &int_nm, bool vlt, bool cnst, const std::wstring &fname)
+: B1_CMP_SYSVAR()
+{
+	name = nm;
+	int_name = int_nm;
+	type = tp;
+	is_volatile = vlt;
+	is_const = cnst;
+	file_name = fname;
+}
+
+bool B1_CMP_SYSVAR::operator==(const std::wstring &nm) const
+{
+	return (name == nm);
+}

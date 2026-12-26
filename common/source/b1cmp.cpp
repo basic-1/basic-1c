@@ -16,9 +16,11 @@ extern "C"
 
 #include <limits.h>
 #include <cwctype>
+#include <algorithm>
 
 #include "moresym.h"
 #include "b1cmp.h"
+#include "trgsel.h"
 
 
 // "!" stands for bitwise NOT
@@ -418,16 +420,6 @@ bool B1CUtils::is_src(const B1_CMP_CMD &cmd, const std::wstring &val)
 		return false;
 	}
 
-	if(cmd.cmd == L"SET")
-	{
-		if(cmd.args[1][0].value == val)
-		{
-			return true;
-		}
-
-		return false;
-	}
-
 	if(cmd.cmd == L"IOCTL")
 	{
 		if(cmd.args.size() > 2 && cmd.args[2][0].value == val)
@@ -633,19 +625,6 @@ bool B1CUtils::is_sub_or_arg(const B1_CMP_CMD &cmd, const std::wstring &val)
 		return false;
 	}
 
-	if(cmd.cmd == L"SET")
-	{
-		for(auto s = cmd.args[1].cbegin() + 1; s != cmd.args[1].cend(); s++)
-		{
-			if(s->value == val)
-			{
-				return true;
-			}
-		}
-
-		return false;
-	}
-
 	if(cmd.cmd == L"IOCTL")
 	{
 		if(cmd.args.size() > 2)
@@ -828,19 +807,6 @@ bool B1CUtils::is_used(const B1_CMP_CMD &cmd, const std::wstring &val)
 	}
 
 	if(cmd.cmd == L"OUT")
-	{
-		for(const auto &aa: cmd.args[1])
-		{
-			if(aa.value == val)
-			{
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	if(cmd.cmd == L"SET")
 	{
 		for(const auto &aa: cmd.args[1])
 		{
@@ -1151,21 +1117,6 @@ bool B1CUtils::replace_src(B1_CMP_CMD &cmd, const std::wstring &val, const B1_CM
 		return replaced;
 	}
 
-	if(cmd.cmd == L"SET")
-	{
-		if(cmd.args[1][0].value == val)
-		{
-			cmd.args[1] = arg;
-			if(count_replaced != nullptr)
-			{
-				*count_replaced = 1;
-			}
-			return true;
-		}
-
-		return false;
-	}
-
 	if(cmd.cmd == L"IOCTL")
 	{
 		if(cmd.args.size() > 2 && cmd.args[2][0].value == val)
@@ -1355,21 +1306,6 @@ bool B1CUtils::replace_src(B1_CMP_CMD &cmd, const B1_CMP_ARG &src_arg, const B1_
 		return replaced;
 	}
 
-	if(cmd.cmd == L"SET")
-	{
-		if(cmd.args[1] == src_arg)
-		{
-			cmd.args[1] = arg;
-			if(count_replaced != nullptr)
-			{
-				*count_replaced = 1;
-			}
-			replaced = true;
-		}
-
-		return replaced;
-	}
-
 	if(cmd.cmd == L"IOCTL")
 	{
 		if(cmd.args.size() > 2)
@@ -1534,19 +1470,6 @@ bool B1CUtils::replace_src_with_subs(B1_CMP_CMD &cmd, const std::wstring &val, c
 	}
 
 	if(!processed && cmd.cmd == L"OUT")
-	{
-		for(auto aa = cmd.args[1].begin(); aa != cmd.args[1].end(); aa++)
-		{
-			if(aa->value == val)
-			{
-				to_replace.push_back(&*aa);
-			}
-		}
-
-		processed = true;
-	}
-
-	if(!processed && cmd.cmd == L"SET")
 	{
 		for(auto aa = cmd.args[1].begin(); aa != cmd.args[1].end(); aa++)
 		{
@@ -1803,16 +1726,6 @@ bool B1CUtils::arg_is_src(const B1_CMP_CMD &cmd, const B1_CMP_ARG &arg)
 			{
 				return true;
 			}
-		}
-
-		return false;
-	}
-
-	if(cmd.cmd == L"SET")
-	{
-		if(cmd.args[1] == arg)
-		{
-			return true;
 		}
 
 		return false;
@@ -2178,6 +2091,24 @@ bool B1CUtils::get_asm_type(const B1Types type, std::wstring *asmtype /*= nullpt
 	}
 
 	return true;
+}
+
+const B1_CMP_SYSVAR *B1CUtils::get_sysvar(const B1_TYPED_VALUE &val)
+{
+	auto it = std::find(_sysvars.cbegin(), _sysvars.cend(), val.value);
+	return (it == _sysvars.cend()) ? nullptr : &*it;
+}
+
+void B1CUtils::replace_sysvar_names(B1_CMP_ARG &a)
+{
+	for(auto &aa: a)
+	{
+		auto sv = get_sysvar(aa.value);
+		if(sv != nullptr)
+		{
+			aa.value = sv->int_name;
+		}
+	}
 }
 
 

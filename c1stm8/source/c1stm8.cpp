@@ -382,7 +382,7 @@ C1_T_ERROR C1STM8Compiler::stm8_st_gf(const B1_CMP_VAR &var, bool is_ma)
 		_req_symbols.insert(var.name);
 	}
 
-	const std::wstring v = is_ma ? (var.use_symbol ? var.symbol : std::to_wstring(var.address)) : var.name;
+	const std::wstring v = is_ma ? (var.use_symbol ? var.symbol : std::to_wstring(var.address)) : (var.use_symbol ? var.symbol : var.name);
 
 	if(var.dim_num == 0)
 	{
@@ -803,11 +803,16 @@ C1_T_ERROR C1STM8Compiler::stm8_load_from_stack(int32_t offset, const B1Types in
 std::wstring C1STM8Compiler::stm8_get_var_addr(const std::wstring &var_name, B1Types type_from, B1Types type_to, bool direct_cvt, bool *volatile_var /*= nullptr*/)
 {
 	// simple variable
-	auto ma = _mem_areas.find(var_name);
-	bool is_ma = ma != _mem_areas.end();
+	auto var = _mem_areas.find(var_name);
+	bool is_ma = var != _mem_areas.end();
 	std::wstring str_off;
 	int int_off = 0;
 	bool is_volatile = false;
+
+	if(!is_ma)
+	{
+		var = _vars.find(var_name);
+	}
 
 	if(type_from != B1Types::B1T_BYTE && type_from != B1Types::B1T_INT && type_from != B1Types::B1T_WORD && type_from != B1Types::B1T_LONG && type_from != B1Types::B1T_STRING)
 	{
@@ -858,16 +863,12 @@ std::wstring C1STM8Compiler::stm8_get_var_addr(const std::wstring &var_name, B1T
 	}
 
 	auto addr = is_ma ?
-		(ma->second.use_symbol ? (ma->second.symbol + str_off) : std::to_wstring(ma->second.address + int_off)) :
-		(var_name + str_off);
-
-	if(is_ma)
+		(var->second.use_symbol ? (var->second.symbol + str_off) : std::to_wstring(var->second.address + int_off)) :
+		(var->second.use_symbol ? (var->second.symbol + str_off) : (var_name + str_off));
+	is_volatile = var->second.is_volatile;
+	
+	if(!is_ma)
 	{
-		is_volatile = ma->second.is_volatile;
-	}
-	else
-	{
-		is_volatile = _vars.find(var_name)->second.is_volatile;
 		_req_symbols.insert(var_name);
 	}
 
@@ -1742,18 +1743,22 @@ C1_T_ERROR C1STM8Compiler::stm8_load(const B1_CMP_ARG &arg, const B1Types req_ty
 	if(fn == nullptr)
 	{
 		// subscripted variable
-		auto ma = _mem_areas.find(arg[0].value);
-		bool is_ma = ma != _mem_areas.end();
-		bool is_volatile = false;
+		auto var = _mem_areas.find(arg[0].value);
+		bool is_ma = var != _mem_areas.end();
+
+		if(!is_ma)
+		{
+			var = _vars.find(arg[0].value);
+		}
+
+		bool is_volatile = var->second.is_volatile;
 
 		if(is_ma)
 		{
-			if(ma->second.dim_num != arg.size() - 1)
+			if(var->second.dim_num != arg.size() - 1)
 			{
 				return static_cast<C1_T_ERROR>(B1_RES_EWRARGCNT);
 			}
-
-			is_volatile = ma->second.is_volatile;
 		}
 		else
 		{
@@ -1762,21 +1767,17 @@ C1_T_ERROR C1STM8Compiler::stm8_load(const B1_CMP_ARG &arg, const B1Types req_ty
 				return C1_T_ERROR::C1_RES_EINTERR;
 			}
 
-			const auto &var = _vars.find(arg[0].value)->second;
-
-			if(var.dim_num != arg.size() - 1)
+			if(var->second.dim_num != arg.size() - 1)
 			{
 				return static_cast<C1_T_ERROR>(B1_RES_EWRARGCNT);
 			}
 
 			// allocate array of default size if necessary
-			auto err = stm8_arr_alloc_def(var);
+			auto err = stm8_arr_alloc_def(var->second);
 			if(err != static_cast<C1_T_ERROR>(B1_RES_OK))
 			{
 				return err;
 			}
-
-			is_volatile = var.is_volatile;
 
 			_req_symbols.insert(arg[0].value);
 		}
@@ -1796,8 +1797,8 @@ C1_T_ERROR C1STM8Compiler::stm8_load(const B1_CMP_ARG &arg, const B1Types req_ty
 			return err;
 		}
 
-		rv = is_ma ? (ma->second.use_symbol ? ma->second.symbol : std::to_wstring(ma->second.address)) :
-			arg[0].value;
+		rv = is_ma ? (var->second.use_symbol ? var->second.symbol : std::to_wstring(var->second.address)) :
+			(var->second.use_symbol ? var->second.symbol : arg[0].value);
 
 		// get value
 		if(init_type == B1Types::B1T_BYTE)
@@ -2225,7 +2226,7 @@ C1_T_ERROR C1STM8Compiler::stm8_load(const B1_CMP_ARG &arg, const B1Types req_ty
 					}
 				}
 
-				if(!(is_ma && ma->second.is_const))
+				if(!(is_ma && var->second.is_const))
 				{
 					add_call_op(L"__LIB_STR_CPY", is_volatile);
 				}
@@ -2630,35 +2631,30 @@ C1_T_ERROR C1STM8Compiler::stm8_store(const B1_CMP_ARG &arg)
 	}
 
 	// subscripted variable
-	auto ma = _mem_areas.find(arg[0].value);
-	bool is_ma = ma != _mem_areas.end();
+	auto var = _mem_areas.find(arg[0].value);
+	bool is_ma = var != _mem_areas.end();
+	if(!is_ma)
+	{
+		var = _vars.find(arg[0].value);
+	}
 	std::wstring dst;
+
+	if(var->second.dim_num != arg.size() - 1)
+	{
+		return static_cast<C1_T_ERROR>(B1_RES_EWRARGCNT);
+	}
 
 	if(is_ma)
 	{
-		if(ma->second.dim_num != arg.size() - 1)
-		{
-			return static_cast<C1_T_ERROR>(B1_RES_EWRARGCNT);
-		}
-
-		dst = ma->second.use_symbol ? ma->second.symbol : std::to_wstring(ma->second.address);
+		dst = var->second.use_symbol ? var->second.symbol : std::to_wstring(var->second.address);
 	}
-
-	const auto &var = is_ma ? ma->second : _vars.find(arg[0].value)->second;
-
-	if(!is_ma)
+	else
 	{
-		if(var.dim_num != arg.size() - 1)
-		{
-			return static_cast<C1_T_ERROR>(B1_RES_EWRARGCNT);
-		}
-
-		dst = arg[0].value;
-		
+		dst = var->second.use_symbol ? var->second.symbol : arg[0].value;
 		_req_symbols.insert(dst);
 	}
 
-	bool is_volatile = var.is_volatile;
+	bool is_volatile = var->second.is_volatile;
 
 	if(arg[0].type == B1Types::B1T_BYTE)
 	{
@@ -2681,7 +2677,7 @@ C1_T_ERROR C1STM8Compiler::stm8_store(const B1_CMP_ARG &arg)
 	if(!is_ma)
 	{
 		// allocate array of default size if necessary
-		auto err = stm8_arr_alloc_def(var);
+		auto err = stm8_arr_alloc_def(var->second);
 		if(err != C1_T_ERROR::C1_RES_OK)
 		{
 			return err;
@@ -4321,7 +4317,7 @@ C1_T_ERROR C1STM8Compiler::stm8_load_ptr(const B1_CMP_ARG &first, const B1_CMP_A
 		return err;
 	}
 
-	const auto rv = is_ma ? (var->use_symbol ? var->symbol : std::to_wstring(var->address)) : first[0].value;
+	const auto rv = is_ma ? (var->use_symbol ? var->symbol : std::to_wstring(var->address)) : (var->use_symbol ? var->symbol : first[0].value);
 
 	if(is_ma)
 	{
@@ -4360,7 +4356,7 @@ C1_T_ERROR C1STM8Compiler::stm8_write_ioctl_fn(const B1_CMP_ARG &arg)
 	Settings::IoCmd iocmd;
 	if(!_global_settings.GetIoCmd(dev_name, cmd_name, iocmd))
 	{
-		return static_cast<C1_T_ERROR>(B1_RES_ESYNTAX);
+		return C1_T_ERROR::C1_RES_EUNKIODEV;
 	}
 
 	auto file_name = iocmd.file_name;
@@ -4655,6 +4651,11 @@ C1_T_ERROR C1STM8Compiler::stm8_write_ioctl(std::list<B1_CMP_CMD>::iterator &cmd
 			if(v != _vars.cend())
 			{
 				is_static = (v->second.dim_num == 0) || v->second.is_const;
+				if(v->second.use_symbol)
+				{
+					str_value = v->second.symbol;
+				}
+
 			}
 
 			_req_symbols.insert(str_value);
@@ -4805,6 +4806,12 @@ C1_T_ERROR C1STM8Compiler::write_data_sec(bool code_init)
 		int32_t size, rep;
 		std::wstring type;
 
+		if(B1CUtils::get_sysvar(vn) != nullptr)
+		{
+			_all_symbols.insert(vn);
+			continue;
+		}
+
 		auto v = _mem_areas.find(vn);
 		if(v != _mem_areas.cend())
 		{
@@ -4878,10 +4885,10 @@ C1_T_ERROR C1STM8Compiler::write_data_sec(bool code_init)
 			data = &_data_sec;
 		}
 
-		add_lbl(*data, data->cend(), v->first, v->second.is_volatile);
+		add_lbl(*data, data->cend(), vn, v->second.is_volatile);
 		add_data(*data, data->cend(), type + (rep == 1 ? std::wstring() : L" (" + std::to_wstring(rep) + L")"), v->second.is_volatile);
 
-		_all_symbols.insert(v->first);
+		_all_symbols.insert(vn);
 
 		v->second.size = size;
 		v->second.address = _data_size;
@@ -6135,37 +6142,6 @@ C1_T_ERROR C1STM8Compiler::write_code_sec(bool code_init)
 			continue;
 		}
 
-		if(cmd.cmd == L"SET")
-		{
-			if(_out_src_lines)
-			{
-				_comment = Utils::str_trim(_src_lines[cmd.src_line_id]);
-			}
-
-			if(cmd.args[0][0].value == L"ERR")
-			{
-				if(!B1CUtils::is_num_val(cmd.args[1][0].value))
-				{
-					return static_cast<C1_T_ERROR>(B1_RES_ETYPMISM);
-				}
-
-				int32_t n;
-				auto err = Utils::str2int32(cmd.args[1][0].value, n);
-				if(err != B1_RES_OK)
-				{
-					return static_cast<C1_T_ERROR>(err);
-				}
-
-				add_op(*_curr_code_sec, L"MOV (__LIB_ERR_LAST_ERR), " + std::to_wstring(n), false); //35 BYTE_VALUE LONG_ADDRESS
-				_init_files.push_back(L"__LIB_ERR_LAST_ERR");
-			}
-
-			_cmp_active = false;
-			_retval_active = false;
-
-			continue;
-		}
-
 		if(cmd.cmd == L"TRR")
 		{
 			if(_out_src_lines)
@@ -6302,32 +6278,6 @@ C1_T_ERROR C1STM8Compiler::write_code_sec(bool code_init)
 			_end_placement.clear();
 
 			omit_zero_init = false;
-
-			continue;
-		}
-
-		if(cmd.cmd == L"ERR")
-		{
-			if(_out_src_lines)
-			{
-				_comment = Utils::str_trim(_src_lines[cmd.src_line_id]);
-			}
-
-			_init_files.push_back(L"__LIB_ERR_LAST_ERR");
-			if(cmd.args[0][0].value.empty())
-			{
-				add_op(*_curr_code_sec, L"TNZ (__LIB_ERR_LAST_ERR)", false); // 3D SHORT_ADDRESS 72 5D LONG_ADDRESS
-				add_op(*_curr_code_sec, L"JRNE " + cmd.args[1][0].value, false); //26 SIGNED_BYTE_OFFSET
-			}
-			else
-			{
-				add_op(*_curr_code_sec, L"LD A, (__LIB_ERR_LAST_ERR)", false); //B6 SHORT_ADDRESS C6 LONG_ADDRESS
-				add_op(*_curr_code_sec, L"CP A, " + cmd.args[0][0].value, false); //A1 BYTE_VALUE
-				add_op(*_curr_code_sec, L"JREQ " + cmd.args[1][0].value, false); //27 SIGNED_BYTE_OFFSET
-			}
-			_req_symbols.insert(cmd.args[1][0].value);
-
-			_cmp_active = false;
 
 			continue;
 		}
@@ -9774,7 +9724,7 @@ C1_T_ERROR C1STM8Compiler::Optimize3(bool &changed)
 
 		rule_id++;
 		update_opt_rule_usage_stat(rule_id, true);
-		if ((ao._op == L"CP" || ao._op == L"CPW") && (aon2._op == ao._op) && (ao._args == aon2._args) && (aon1._op.length() > 2 && aon1._op.substr(0, 2) == L"JR"))
+		if ((ao._op == L"CP" || ao._op == L"CPW" || ao._op == L"TNZ" || ao._op == L"TNZW") && (aon2._op == ao._op) && (ao._args == aon2._args) && (aon1._op.length() > 2 && aon1._op.substr(0, 2) == L"JR"))
 		{
 			// CPW X, <smth>
 			// JRXXX <label>
@@ -10516,6 +10466,7 @@ C1_T_ERROR C1STM8Compiler::Optimize3(bool &changed)
 			// ...
 			bool proceed = false;
 			auto next = next2;
+			bool write_op = false;
 
 			for(; next != cs.cend(); next++)
 			{
@@ -10540,13 +10491,17 @@ C1_T_ERROR C1STM8Compiler::Optimize3(bool &changed)
 					break;
 				}
 
-				bool write_op = false;
-				if(!is_reg_used(*aon, L"X", write_op) && !write_op)
+				write_op = false;
+				if(is_reg_used(*aon, L"X", write_op))
 				{
-					continue;
+					break;
 				}
 
-				break;
+				if(write_op)
+				{
+					proceed = true;
+					break;
+				}
 			}
 
 			if(proceed)
@@ -10555,7 +10510,10 @@ C1_T_ERROR C1STM8Compiler::Optimize3(bool &changed)
 				ao._parsed = false;
 				aon1._data = L"PUSHW X";
 				aon1._parsed = false;
-				del_op(cs, next);
+				if(!write_op)
+				{
+					del_op(cs, next);
+				}
 
 				update_opt_rule_usage_stat(rule_id);
 				changed = true;
